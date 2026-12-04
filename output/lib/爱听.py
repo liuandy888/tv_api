@@ -8,29 +8,27 @@ from urllib3.util.retry import Retry
 from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.append('..')
 from base.spider import Spider
-
+import time
+import os
 class Spider(Spider):
     def init(self, extend=""):
-        self.host = "https://www.22a5.com"
+        self.host = extend if extend else "https://www.music.com"
         self.session = Session()
         adapter = adapters.HTTPAdapter(max_retries=Retry(total=3, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503, 504]), pool_connections=20, pool_maxsize=50)
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
-        self.headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-                                 "Origin": "https://www.22a5.com", 
-                                  "Referer": "https://www.22a5.com",
-"cookie":"PHPSESSID=kjphpbht35p240bk8a4f67utrb;"
-
+        self.headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-S9180) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                                 "Origin": self.host, 
+                                  "Referer":  f"{self.host}/"
 }
         self.session.headers.update(self.headers)
-
-    def getName(self): return "爱听音乐"
+    def getName(self): return "Music"
     def isVideoFormat(self, url): return bool(re.search(r'\.(m3u8|mp4|mp3|m4a|flv)(\?|$)', url or "", re.I))
     def manualVideoCheck(self): return False
     def destroy(self): self.session.close()
 
     def homeContent(self, filter):
-        classes = [{"type_name": n, "type_id": i} for n, i in [("歌手","/singerlist/index/index/index/index.html"), ("TOP榜单","/list/top.html"), ("新歌榜","/list/new.html"), ("电台","/radiolist/index.html"), ("高清MV","/mvlist/oumei.html"), ("专辑","/albumlist/index.html"), ("歌单","/playtype/index.html")]]
+        classes = [{"type_name": n, "type_id": i} for n, i in [("歌手","/singerlist/index/index/index/index.html"), ("TOP榜单","/list/top.html"), ("新歌榜","/list/new.html"), ("电台","/radiolist/index.html"), ("高清MV","/mvlist/index.html"), ("专辑","/albumlist/index.html"), ("歌单","/playtype/index.html")]]
         filters = {p: d for p in [c["type_id"] for c in classes if "singer" not in c["type_id"]] if (d := self._fetch_filters(p))}
         
         if "/radiolist/index.html" not in filters:
@@ -187,6 +185,7 @@ class Spider(Spider):
                 
         return None
 
+    
     def _parse_list(self, items, tid=""):
         res = []
         for li in items.items():
@@ -194,7 +193,7 @@ class Spider(Spider):
             if not (href := a.attr("href")) or href == "/" or any(x in href for x in ["/user/", "/login/", "javascript"]): continue
             if not (name := self._clean(li(".name").text() or a.attr("title") or a.text())): continue
             pic = self._abs((li("img").attr("src") or "").replace('120', '500'))
-            res.append({"vod_id": self._abs(href), "vod_name": name, "vod_pic": f"{self.getProxyUrl()}&url={pic}&type=img" if pic else "", "style": {"type": "oval" if "/singer/" in href else ("list" if any(x in tid for x in ["/list/", "/playtype/", "/albumlist/"]) else "rect"), "ratio": 1 if "/singer/" in href else 1.33}})
+            res.append({"vod_id": self._abs(href), "vod_name": name, "vod_pic": f"{self.getProxyUrl()}&url={quote(pic)}&type=img" if pic else "", "style": {"type": "oval" if "/singer/" in href else ("list" if any(x in tid for x in ["/list/", "/playtype/", "/albumlist/"]) else "rect"), "ratio": 1 if "/singer/" in href else 1.33}})
         return res
 
     def _get_eps(self, doc):
@@ -224,20 +223,55 @@ class Spider(Spider):
             if len(opts) > 1: filters.append({"key": f"id{i}" if i else "id", "name": "分类", "value": opts})
         return filters
 
-    def _api(self, path, params=None, method="GET", headers=None, data=None):
+
+    def _api(self, path, params=None, method="GET", headers=None, data=None, _is_retry=False):
         try:
             h = self.headers.copy()
             if headers: h.update(headers)
+            
             r = (self.session.post if method == "POST" else self.session.get)(f"{self.host}{path}", params=params, data=data, headers=h, timeout=10, allow_redirects=False)
-            if loc := r.headers.get("Location"): return self._abs(loc.strip())
-            return self._abs(r.json().get("url", "").replace(r"\/", "/")) or (r.text.strip() if r.text.strip().startswith("http") else "")
-        except: return ""
-
+            
+            loc = r.headers.get("Location")
+            is_verify = "csrf_token" in r.text and "human_check" in r.text
+            if (is_verify or loc) and not _is_retry:
+                v_url = self._abs(loc.strip()) if loc else r.url
+                v_resp = self.session.get(v_url, headers=h, timeout=10)
+                m = re.search(r'name="csrf_token"\s+value="([^"]+)"', v_resp.text)
+                if m:
+                    token = m.group(1)
+                    payload = {"csrf_token": token, "human_check": "on"}
+                    post_hdr = h.copy()
+                    post_hdr["Referer"] = v_url
+                    self.session.post(v_url, data=payload, headers=post_hdr, timeout=10, allow_redirects=True)
+                    # 验证成功后，带上 _is_retry=True 重试一次（防止死循环）
+                    return self._api(path, params, method, headers, data, _is_retry=True)
+            if loc: 
+                return self._abs(loc.strip())
+                
+            try:
+                return self._abs(r.json().get("url", "").replace(r"\/", "/"))
+            except:
+                return r.text.strip() if r.text.strip().startswith("http") else ""
+                
+        except Exception: 
+            return ""
     def getpq(self, url):
-        import time
-        for _ in range(2): 
-            try: return pq(self.session.get(self._abs(url), timeout=5).text)
-            except: time.sleep(0.1)
+        for _ in range(2):
+            try: 
+                r = self.session.get(self._abs(url), timeout=5)
+                html = r.text
+                if "csrf_token" in html and "human_check" in html:
+                    m = re.search(r'name="csrf_token"\s+value="([^"]+)"', html)
+                    if m:
+                        token = m.group(1)
+                        payload = {"csrf_token": token, "human_check": "on"}
+                        post_hdr = self.headers.copy()
+                        post_hdr["Referer"] = r.url
+                        self.session.post(r.url, data=payload, headers=post_hdr, timeout=5)
+                        r = self.session.get(self._abs(url), timeout=5)              
+                return pq(r.text)
+            except: 
+                time.sleep(0.1)
         return pq("<html></html>")
 
     def _abs(self, url): return url if url.startswith("http") else (f"{self.host}{'/' if not url.startswith('/') else ''}{url}" if url else "")
