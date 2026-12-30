@@ -246,10 +246,10 @@
         },
         {
             "key": "YGP",
-            "name": "🚀叨观荐影┃预告片",
+            "name": "🚀瓜子┃影视",
             "type": 3,
-            "api": "csp_YGPGuard",
-            "searchable": 0,
+            "api": "./lib/GZYS.PY",
+            "searchable": 1,
             "quickSearch": 0,
             "changeable": 0
         },
