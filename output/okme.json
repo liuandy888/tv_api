@@ -248,7 +248,7 @@
             "key": "YGP",
             "name": "🚀瓜子┃影视",
             "type": 3,
-            "api": "./lib/GZYS.PY",
+            "api": "./lib/GZYS.py",
             "searchable": 1,
             "quickSearch": 0,
             "changeable": 0
